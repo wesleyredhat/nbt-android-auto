@@ -248,25 +248,44 @@ static int end_ipod_handlers(unsigned bus, unsigned devno)
     return n;
 }
 
-static int carplay_request(struct usbd_device* dev)
+/* the USB mode asked for with the CarPlay request: 4 unless the package file cp-mode holds another number (bench test,
+ * 2026-12-04: an iPhone 17 Pro Max answered the request with mode 4 and never re-connected) */
+static unsigned carplay_mode(void)
+{
+    FILE* f = fopen("/var/opt/hmi/data/rw/NbtAndroidAutoRT/cp-mode", "r");
+    unsigned m = 4;
+    if (f) {
+        if (fscanf(f, "%u", &m) != 1 || m > 255)
+            m = 4;
+        fclose(f);
+    }
+    return m;
+}
+
+/* one vendor IN request on the control pipe: bytes back in buf (up to n), -1 / the usbd_io result */
+static int vendor_in(struct usbd_device* dev, unsigned req, unsigned value, unsigned index, unsigned char* out,
+                     unsigned n, unsigned* got)
 {
     struct usbd_desc_node* node;
     usbd_descriptors_t* d = usbd_parse_descriptors(dev, 0, USB_DESC_DEVICE, 0, &node);
     struct usbd_pipe* pipe = 0;
     struct usbd_urb* urb = usbd_alloc_urb(0);
-    unsigned char* buf = (unsigned char*)usbd_alloc(8);
+    unsigned char* buf = (unsigned char*)usbd_alloc(16);
     _Uint32t status = 0, actual = 0;
     int rc = -1;
+    *got = 0;
     if (!d || !urb || !buf || usbd_open_pipe(dev, d, &pipe) != EOK) {
         say("usb: no control pipe");
         goto out;
     }
-    memset(buf, 0, 8);
-    usbd_setup_vendor(urb, URB_DIR_IN | URB_SHORT_XFER_OK, 0x52, USB_TYPE_VENDOR | USB_RECIPIENT_DEVICE | USB_DIRECTION_HOST,
-                      0, 4, buf, 1);
+    memset(buf, 0, 16);
+    usbd_setup_vendor(urb, URB_DIR_IN | URB_SHORT_XFER_OK, (_Uint8t)req,
+                      USB_TYPE_VENDOR | USB_RECIPIENT_DEVICE | USB_DIRECTION_HOST, (_Uint16t)value, (_Uint16t)index, buf,
+                      n);
     rc = usbd_io(urb, pipe, 0, 0, 1000);
     usbd_urb_status(urb, &status, &actual);
-    say("usb: CarPlay request (vendor 0x52): result %d, %u byte(s) back", rc, (unsigned)actual);
+    *got = (unsigned)actual < n ? (unsigned)actual : n;
+    memcpy(out, buf, *got);
 out:
     if (pipe)
         usbd_close_pipe(pipe);
@@ -274,6 +293,21 @@ out:
         usbd_free_urb(urb);
     if (buf)
         usbd_free(buf);
+    return rc;
+}
+
+static int carplay_request(struct usbd_device* dev)
+{
+    unsigned char b[8];
+    unsigned got = 0, mode = carplay_mode();
+    int rc;
+    /* the iPhone's USB mode before (vendor 0x45, as usbmuxd's APPLE_VEND_SPECIFIC_GET_MODE: 4 bytes) */
+    memset(b, 0, sizeof(b));
+    rc = vendor_in(dev, 0x45, 0, 0, b, 4, &got);
+    say("usb: mode now (vendor 0x45): result %d, %u byte(s): %02x %02x %02x %02x", rc, got, b[0], b[1], b[2], b[3]);
+    memset(b, 0, sizeof(b));
+    rc = vendor_in(dev, 0x52, 0, mode, b, 1, &got);
+    say("usb: CarPlay request (vendor 0x52, mode %u): result %d, %u byte(s) back: %02x", mode, rc, got, b[0]);
     return rc;
 }
 
@@ -304,6 +338,22 @@ static int find_carplay(struct usb* u, struct usbd_device* dev)
             u->ncm_ctrl = ctrl;
             u->ncm_data = data;
             found = 1;
+        }
+    }
+    if (!found) {   /* diagnostic (bench 2026-12-04): what the iPhone offers instead */
+        for (cfg = 1; cfg <= 16; ++cfg) {
+            char line[256];
+            int len;
+            if (!usbd_configuration_descriptor(dev, (unsigned char)cfg, &node))
+                continue;
+            len = snprintf(line, sizeof(line), "usb: configuration %u:", cfg);
+            for (ifc = 0; ifc < 16 && len < (int)sizeof(line) - 16; ++ifc) {
+                usbd_interface_descriptor_t* i = usbd_interface_descriptor(dev, (unsigned char)cfg, (unsigned char)ifc, 0, &node);
+                if (i)
+                    len += snprintf(line + len, sizeof(line) - len, " %u=%02x/%02x/%02x", ifc, i->bInterfaceClass,
+                                    i->bInterfaceSubClass, i->bInterfaceProtocol);
+            }
+            say("%s", line);
         }
     }
     return found ? 0 : -1;
