@@ -689,6 +689,7 @@ static int pair(void)
              "<key>Request</key>\n<string>Pair</string>\n<key>ProtocolVersion</key>\n<string>2</string>\n"
              "<key>PairingOptions</key>\n<dict>\n<key>ExtendedPairingErrors</key>\n<true/>\n</dict>\n",
              dev64, host64, g_pair.host_id, root64, g_pair.buid);
+    int locked_said = 0;
     say("pair: asking the iPhone (answer \"Trust\" on it, with the passcode if it asks)");
     flag_set("/fs/ram3/nbt-carplay-trust", 0);
     until = ms_now() + 120000;
@@ -714,6 +715,16 @@ static int pair(void)
             }
             put_text("pair-done", "1\n");
             return 0;
+        }
+        /* a locked iPhone answers PasswordProtected (bench 2026-12-04): wait for it to be unlocked within the same 2
+         * minutes as for "Trust", instead of giving up at once */
+        if (!strcmp(value, "PasswordProtected")) {
+            if (!locked_said) {
+                say("pair: the iPhone is locked - unlock it, then answer \"Trust\"");
+                locked_said = 1;
+            }
+            sleep_ms(1000);
+            continue;
         }
         if (strcmp(value, "PairingDialogResponsePending")) {
             say("pair: refused: %s", value);
