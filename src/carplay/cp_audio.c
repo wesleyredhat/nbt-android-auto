@@ -36,17 +36,14 @@
  * and prompts at 44.1 kHz when both rates are offered (car 2026-12-08, iPhone 15, iOS 27.2: audioFormat 2048 on
  * streams 100 media and 101). With the mix at 48 kHz that sound went through two linear interpolations, 44.1 -> 48
  * here and 48 -> 44.1 at the output, which costs the high notes (issue: "the high frequencies are distorted", since
- * the output moved to f3 on 2026-12-06; one interpolation until then). So with that output the mix runs at the
- * output's 44.1 kHz: resample() and fill_multi() then hand every sample on as it came (host test
- * test_audio_rate_host.c), and a 48 kHz stream is interpolated once, as before. The file audio-resample in the
- * package (Advanced: "Play CarPlay audio without resampling" unticked) keeps the mix at 48 kHz, as it was. Read at
- * audio_start(), so a change counts from the next session. Not at this rate: the call ring in shared memory
- * (CALLSHM_RATE) and the stereo outputs (STEREO_RATE); the times below given in samples (duck, fades, the gain's
- * release) are 9 % longer at 44.1 kHz and the gain's crossover is at 230 Hz. */
+ * the output moved to f3 on 2026-12-06; one interpolation until then). So with that output the mix always runs at
+ * the output's 44.1 kHz: resample() and fill_multi() then hand every sample on as it came (host test
+ * test_audio_rate_host.c), and a 48 kHz stream is interpolated once, as before. Not at this rate: the call ring in
+ * shared memory (CALLSHM_RATE) and the stereo outputs (STEREO_RATE); the times below given in samples (duck, fades,
+ * the gain's release) are 9 % longer at 44.1 kHz and the gain's crossover is at 230 Hz. */
 static int g_rate = 48000;
 #define RATE g_rate
 #define STEREO_RATE 48000   /* input_stereo_1 / input_stereo_3 */
-#define RESAMPLE_FILE "/var/opt/hmi/data/rw/NbtAndroidAutoRT/audio-resample"
 #define SOURCE_FILE "/fs/ram3/nbt-aa-source"
 #define PROMPT_REQUEST "/fs/ram3/nbt-aa-prompt"
 #define PROMPT_READY "/fs/ram3/nbt-aa-prompt-ready"
@@ -1468,7 +1465,7 @@ int audio_start(void)
     if (g_running)
         return 0;
     g_rate = STEREO_RATE;
-    if (g_opt.media_out && strstr(g_opt.media_out, "multich") && access(RESAMPLE_FILE, F_OK) != 0)
+    if (g_opt.media_out && strstr(g_opt.media_out, "multich"))
         g_rate = MULTI_RATE;   /* before the queues, whose sizes are times at this rate */
     say("audio: the mix at %d Hz%s", RATE,
         RATE == MULTI_RATE ? " (the main output's rate: 44.1 kHz sound is not resampled)" : "");

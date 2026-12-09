@@ -692,6 +692,7 @@ static int pair(void)
     int locked_said = 0;
     say("pair: asking the iPhone (answer \"Trust\" on it, with the passcode if it asks)");
     flag_set("/fs/ram3/nbt-carplay-trust", 0);
+    cp_step(STEP_TRUST, "Tap Trust on the iPhone");   /* until the link's stage (cp_iap2.c) */
     until = ms_now() + 120000;
     while (ms_now() < until && !g_stop) {
         if (lockdown_connect(&s))
