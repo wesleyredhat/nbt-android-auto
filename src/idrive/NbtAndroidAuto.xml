@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- "CarPlay / Android Auto": applicationType "CarSharing" (user 2026-12-06: no menu entry anywhere, and ConnectedDrive
+<!-- wescoding builds (user 2026-12-09, a customer's car: "nao pode nao ter o menu"): applicationType "OnlineServices"
+     again - the "CarPlay / Android Auto" entry under ConnectedDrive, as fe01b7c (car 2026-12-04: iDrive comes back into
+     our app after the parking screen). Upstream since 2026-12-06: "CarSharing" (user 2026-12-06: no menu entry anywhere, and ConnectedDrive
      left alone; the page is opened by a long BACK and "Open when connected"). Application 16 in
      HmiMain3D's hmigen_generationrules.pbg, whose main-menu row only exists with car sharing coded, so no row of iDrive's
      leads to our page. Earlier the same day "TerminalUI" (application 7, as OnlineServices, the ConnectedDrive menu,
@@ -15,7 +17,7 @@
      2026-12-06: no focus events any more) (user 2026-12-04: the menu page 10 and the status page 14 are gone; Connect
      automatically and Listen to ... are on page 40, reached with OPTION). -->
 <pluginApps>
-  <pluginApp applicationType="CarSharing" applicationWeight="200" text="CarPlay / Android Auto">
+  <pluginApp applicationType="OnlineServices" applicationWeight="200" text="CarPlay / Android Auto">
     <entryButton id="1" action="2" model="3"/>
     <actions>
       <hmiAction id="2" target="13"/>
