@@ -92,6 +92,10 @@ if test -e $P/gate-on; then touch $R/gate.mode; echo 'gate on'; fi
 rm -f $R/decoder.mode $R/decoder.60fps $R/decoder.bgvideo $R/decoder.args $R/decoder.stale $R/decoder.delay $R/decoder.720
 test -e $R/decoder.pid || rm -f $R/nbt_decoder
 rm -f $R/decoder.hw $R/decoder.hwfail
+# wescoding wes5 (2026-12-09): 30 fps by default - half the picture data over USB, half the decoding and uploads (car
+# 2026-11-19 at 60 fps: ~58 % CPU, the interaction partition over its budget). Once per car: "Limit display rate to
+# 30 FPS" ticked; unticking it in iDrive's menu (60 fps) is kept from then on.
+if ! test -e $P/fps30.wes5; then touch $P/decoder.30fps $P/fps30.wes5; echo 'wes5: 30 fps by default (untick "Limit display rate to 30 FPS" for 60)'; fi
 if test -f $S/nbt_decoder -a ! -e $P/decoder.off; then
   test -e $R/decoder.pid || { cp $S/nbt_decoder $R/nbt_decoder && chmod 700 $R/nbt_decoder; }
   test -x $R/nbt_decoder && touch $R/decoder.mode
