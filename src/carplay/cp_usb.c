@@ -529,6 +529,18 @@ static int ncm_open(struct usb* u)
     say("usb: NCM data interface %u alternate %u: %s", u->ncm_data, u->ncm_alt, rc == EOK ? "OK" : strerror(rc));
     if (rc != EOK || open_bulk(u->ncm_dev, u->cfg, u->ncm_data, u->ncm_alt, &u->ncm_in, &u->ncm_out, u->ntb_in + 2048))
         return -1;
+    /* wes5 (wescoding, 2026-12-09): a second read on the NCM data pipe, so one is always with the stack while the
+     * other is handed to lwIP - before, the iPhone waited between our reads (the screen stream's 16 KB blocks), longer
+     * the busier the CPU. Its own transfer and buffer; without them, one read as before. */
+    u->ncm_in2.in = 1;
+    u->ncm_in2.size = u->ncm_in.size;
+    u->ncm_in2.urb = usbd_alloc_urb(0);
+    u->ncm_in2.buf = (unsigned char*)usbd_alloc(u->ncm_in2.size);
+    pthread_mutex_init(&u->ncm_in2.m, 0);
+    cond_init_mono(&u->ncm_in2.c);
+    if (u->ncm_in2.urb && u->ncm_in2.buf)
+        u->ncm_in2.pipe = u->ncm_in.pipe;
+    say("usb: NCM reads: %s", u->ncm_in2.pipe ? "two at a time" : "one at a time (no memory for a second)");
     if (!u->have_mac) {   /* our own, locally administered */
         cp_random(u->mac, 6);
         u->mac[0] = (unsigned char)((u->mac[0] & 0xfe) | 0x02);
@@ -709,6 +721,21 @@ static int wait_done(struct usb_pipe* p, unsigned ms)
  * write that does not finish is aborted; usb_close() ends everything that is still running before it disconnects. */
 static volatile int g_closing;
 
+int usb_submit(struct usb_pipe* p, unsigned n)
+{
+    int rc;
+    if (!p->pipe || !p->in || n > p->size || g_closing || g_gone)
+        return EINVAL;
+    if (p->pending)
+        return EOK;
+    p->done = 0;
+    usbd_setup_bulk(p->urb, URB_DIR_IN | URB_SHORT_XFER_OK, p->buf, n);
+    rc = usbd_io(p->urb, p->pipe, done, p, USBD_TIME_INFINITY);
+    if (rc == EOK)
+        p->pending = 1;
+    return rc;
+}
+
 int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* actual)
 {
     int rc = EOK;
@@ -752,19 +779,20 @@ int usb_xfer(struct usb_pipe* p, void* data, unsigned n, unsigned ms, unsigned* 
 
 void usb_close(struct usb* u)
 {
-    struct usb_pipe* all[5];
+    struct usb_pipe* all[6];
     unsigned i, round, left = 0;
     all[0] = &u->mux_in;
     all[1] = &u->mux_out;
     all[2] = &u->ncm_in;
     all[3] = &u->ncm_out;
     all[4] = &u->ncm_int;
+    all[5] = &u->ncm_in2;   /* wes5: the second NCM read (aborting the shared pipe ends both; each is waited for) */
     g_closing = 1;   /* no new transfers */
     /* what is still with the stack is ended and waited for BEFORE the connection goes (see usb_xfer); twice, for a
      * reader that was just handing a transfer over */
     for (round = 0; round < 2 && u->conn; ++round) {
         left = 0;
-        for (i = 0; i < 5; ++i) {
+        for (i = 0; i < 6; ++i) {
             struct usb_pipe* p = all[i];
             if (!p->pipe || !p->pending || p->done)
                 continue;

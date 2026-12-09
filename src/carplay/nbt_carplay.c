@@ -129,9 +129,26 @@ static void* ncm_rx(void* arg)
     unsigned last_status = 0, logged = 0;
     long long next = ms_now() + 10000;
     (void)arg;
+    /* wes5: two reads with the stack (cp_usb.c, ncm_in2): cur's is waited for while other's is already there; handed
+     * in cur first, so they end in that order, and swapped only when cur's read has ended */
+    struct usb_pipe* cur = &g_usb.ncm_in;
+    struct usb_pipe* other = g_usb.ncm_in2.pipe ? &g_usb.ncm_in2 : 0;
+    const unsigned want = g_usb.ntb_in + 2048;
     while (!g_stop && !usb_gone()) {
         unsigned actual = 0;
-        const int rc = usb_xfer(&g_usb.ncm_in, b, g_usb.ntb_in + 2048, 1000, &actual);
+        int rc;
+        struct usb_pipe* ended;
+        if (other) {
+            usb_submit(cur, want);
+            usb_submit(other, want);
+        }
+        rc = usb_xfer(cur, b, want, 1000, &actual);
+        ended = cur;
+        if (other && !cur->pending) {
+            struct usb_pipe* t = cur;
+            cur = other;
+            other = t;
+        }
         if (actual) {
             if (!reads++)
                 hexdump("ncm: first transfer in", b, actual < 48 ? actual : 48);
@@ -139,11 +156,11 @@ static void* ncm_rx(void* arg)
             ncm_input(b, actual);
         } else {
             ++empty;
-            if (g_usb.ncm_in.status != last_status && logged < 8) {
+            if (ended->status != last_status && logged < 8) {
                 ++logged;
-                say("ncm: read ended without data: result %d, status %08x", rc, g_usb.ncm_in.status);
+                say("ncm: read ended without data: result %d, status %08x", rc, ended->status);
             }
-            last_status = g_usb.ncm_in.status;
+            last_status = ended->status;
             if (rc && rc != ETIMEDOUT)
                 sleep_ms(100);
         }
