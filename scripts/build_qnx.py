@@ -75,7 +75,7 @@ def tool(name):
 
 # the only functions the plugin's loader may take from outside (all in libc.so.3, which iDrive itself runs on)
 LOADER_IMPORTS = {"access", "close", "dlopen", "dlsym", "open", "pathmgr_symlink", "pathmgr_unlink", "read", "rename",
-                  "unlink", "write"}
+                  "stat", "unlink", "write"}  # stat: wes7, the mark's and its counter's times
 
 
 def loader_command(qcc, output):

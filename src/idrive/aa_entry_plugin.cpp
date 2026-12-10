@@ -202,6 +202,8 @@ const char* const kPkgDir="/var/opt/hmi/data/rw/NbtAndroidAutoRT/";
 const char* const kSlotInfo="/fs/ram3/nbt-aa-slot-info";
 const char* const kSlotMain="libNbtAndroidAutoMain.so";
 const char* const kSlotMark="unproven";
+const char* const kSlotCount="unproven-starts";   // wes7: aa_loader.c's counter of the starts that did not run 2 minutes
+const int kSlotTries=3;                           // wes7: as aa_loader.c's TRIES
 char g_slot=0;
 char g_slotDir[128];
 void slotFind() {
@@ -218,6 +220,19 @@ void slotPath(const char* name,char* out,size_t size) { snprintf(out,size,"%s%s"
 bool slotHas(char slot,const char* name) {
     char p[160];snprintf(p,sizeof(p),"%sslot-%c/%s",kPkgDir,slot,name);
     return access(p,F_OK)==0;
+}
+// wes7, as aa_loader.c's starts(): 0 without a mark, kSlotTries for a mark that is not the loader's (the installer's)
+int slotStarts(char slot) {
+    char p[160];snprintf(p,sizeof(p),"%sslot-%c/%s",kPkgDir,slot,kSlotMark);
+    struct stat mark,count;
+    if(stat(p,&mark)!=0)return 0;
+    snprintf(p,sizeof(p),"%sslot-%c/%s",kPkgDir,slot,kSlotCount);
+    if(stat(p,&count)!=0||count.st_mtime<mark.st_mtime)return kSlotTries;
+    char b[8]={0};
+    const int fd=open(p,O_RDONLY);
+    if(fd<0)return kSlotTries;
+    const int n=read(fd,b,sizeof(b)-1);close(fd);
+    return n>0&&b[0]>='1'&&b[0]<='9'?b[0]-'0':kSlotTries;
 }
 // the slot file: the one the loader starts ("a" / "b", a when missing or unreadable, as aa_loader.c reads it)
 char slotSelected() {
@@ -471,21 +486,31 @@ void plog(const char* what,int a);
 // no delay (user 2026-11-12): boot.sh is started as soon as the HMI has created the plugin
 void* autostartThread(void*) { launchService(); return 0; }
 // The slot's "unproven" mark (aa_loader.c, user 2026-12-06): this start ran 2 minutes, so the slot is good; a start that
-// does not get so far (iDrive or the head unit went down) leaves it, and the loader starts the other slot next time.
+// does not get so far (iDrive or the head unit went down) leaves it, and the loader counts it (wes7: the slot is given
+// up after 3 such starts in a row, then the loader starts the other slot).
 // A mark newer than this start is the installer's, writing into this very slot (--slot): it stays, the installer
 // removes it when the slot is complete.
+// wes7 (a customer's car 2026-12-10: the NBT went to sleep soon after a wake-up and the entry was gone): a clean shutdown
+// of iDrive (destroy(), which a crash never reaches) proves the slot as well.
 time_t g_startTime=0;
 volatile sig_atomic_t g_stopping=0;
+void slotProven(const char* why) {
+    if(!g_slot)return;
+    char mark[160];slotPath(kSlotMark,mark,sizeof(mark));
+    struct stat st;
+    if(stat(mark,&st)!=0)return;
+    if(st.st_mtime>g_startTime+5){plog("slot proven, but its mark is newer (an install): kept",0);return;}
+    char count[160];slotPath(kSlotCount,count,sizeof(count));
+    unlink(count);
+    plog(why,unlink(mark)==0?1:0);
+}
 void* provenThread(void*) {
     for(int i=0;i<120;++i){
         if(g_stopping)return 0;
         sleep(1);
     }
     if(g_stopping)return 0;
-    char mark[160];slotPath(kSlotMark,mark,sizeof(mark));
-    struct stat st;
-    if(stat(mark,&st)==0&&st.st_mtime>g_startTime+5){plog("slot ran 2 minutes, its mark is newer (an install): kept",0);return 0;}
-    plog("slot ran 2 minutes, its mark removed",unlink(mark)==0?1:0);
+    slotProven("slot ran 2 minutes, its mark removed");
     return 0;
 }
 long now_s() { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (long)t.tv_sec; }
@@ -1074,7 +1099,7 @@ public:
             char v[64];slotVersion(s,v,sizeof(v));
             if(!slotHas(s,kSlotMain))snprintf(line,sizeof(line),"Slot %c: empty",'A'+i);
             else snprintf(line,sizeof(line),"Slot %c: %s%s",'A'+i,v[0]?v:"no version file",
-                          s==g_slot?" (in use)":slotHas(s,kSlotMark)?" (broken)":"");
+                          s==g_slot?" (in use)":slotStarts(s)>=kSlotTries?" (broken)":slotHas(s,kSlotMark)?" (not proven yet)":"");
             app->updateModel(kAboutSlotModel[i],line);
         }
         g_aboutSlot=g_slot=='a'?'b':g_slot=='b'?'a':slotSelected();
@@ -3036,6 +3061,7 @@ void destroy(bmw::IPluginApp* p) {
     if(!created)return;
     plog("destroy()",0);
     g_stopping=1;
+    slotProven("clean shutdown of iDrive: the slot's mark removed");
     entry.stopping=true;
     oeRestoreVtables();
     touch(kHidden);

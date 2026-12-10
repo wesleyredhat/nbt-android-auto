@@ -7,11 +7,17 @@
  * ("a" or "b") says which one to use. At each start of iDrive this loader:
  *   1. loads nothing when a USB stick with disable_aacp.txt is in the car (below), or NbtAndroidAutoRT/disabled is there;
  *   2. takes the selected slot when it is valid, else the other one when that is valid, else nothing. Valid: the real
- *      plugin is there and the slot has no "unproven" mark. The mark is set here before the real plugin is loaded and
- *      removed by it after 2 minutes of running (and by nbt_reset before a reboot of ours), so a slot whose start
- *      crashed iDrive or the head unit once is not started again (user 2026-12-06: "if it crashes, it is broken"). The
- *      installer sets it while it writes a slot, so a slot left half written is not started either. A fallback does
- *      not change the slot file: About shows it, and choosing a slot (About, the installer) clears its mark;
+ *      plugin is there and the slot has no "unproven" mark, or the mark is this loader's own with fewer than TRIES
+ *      starts counted. The mark is set here before the real plugin is loaded, with its counter (unproven-starts, the
+ *      starts that did not run 2 minutes), and removed by the plugin after 2 minutes of running, by a clean shutdown of
+ *      iDrive (the plugin's destroy(), which a crash never reaches) and by nbt_reset before a reboot of ours.
+ *      wescoding wes7 (a customer's car 2026-12-10, "adormece o nbt, some o CarPlay"): a single short start was enough
+ *      to drop the slot, and the head unit boots afresh at every wake-up, so a car woken and put back to sleep within
+ *      2 minutes lost its "CarPlay / Android Auto" entry for good. Now a slot is given up after TRIES starts in a row
+ *      that did not get so far: a crash loop (about 40 s a boot) still stops after 3 boots. The installer sets the mark
+ *      (touch, no counter) while it writes a slot: a mark newer than its counter, or without one, is the installer's
+ *      (or an older loader's), and such a slot is never started. A fallback does not change the slot file: About shows
+ *      it, and choosing a slot (About, the installer) clears its mark;
  *   3. links /fs/ram3/nbt-aa-slot to the slot (a process manager link, in RAM, as boot.sh's link for natp), which the
  *      manifest's XML, texts and images paths go through: BMW's PluginApp reads them in the real plugin's create();
  *   4. writes /fs/ram3/nbt-aa-slot-info (running=, selected=) for the installer and nbt_reset;
@@ -34,12 +40,15 @@
 #include <unistd.h>
 #include <dlfcn.h>
 #include <sys/pathmgr.h>
+#include <sys/stat.h>
 
 #define RT "/var/opt/hmi/data/rw/NbtAndroidAutoRT/"
 #define LINK "/fs/ram3/nbt-aa-slot"
 #define INFO "/fs/ram3/nbt-aa-slot-info"
 #define MAIN "libNbtAndroidAutoMain.so"
 #define MARK "unproven"
+#define COUNT "unproven-starts"                                     /* wes7: the loader's counter beside its mark */
+#define TRIES 3                                                      /* wes7: starts without 2 minutes before a slot is dropped */
 #define STICK "disable_aacp.txt"
 
 /* as aa_entry_plugin.cpp's PluginAppInfo (20 bytes): the symbol iDrive looks up */
@@ -62,7 +71,6 @@ static void slotPath(char *out, char slot, const char *name)
     put(p, name);
 }
 static int exists(const char *path) { return access(path, F_OK) == 0; }
-static void touch(const char *path) { int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644); if (fd >= 0) close(fd); }
 static int readSmall(const char *path, char *buf, int size)
 {
     int fd = open(path, O_RDONLY), n;
@@ -96,13 +104,25 @@ static char selected(void)
     }
     return 'a';
 }
+/* the starts of this slot that did not run 2 minutes: 0 without a mark; TRIES (never start it) for a mark that is not
+   this loader's own (no counter, or a counter older than the mark: the installer touched it) */
+static int starts(char slot)
+{
+    char p[128], buf[8];
+    struct stat mark, count;
+    slotPath(p, slot, MARK);
+    if (stat(p, &mark) != 0) return 0;
+    slotPath(p, slot, COUNT);
+    if (stat(p, &count) != 0 || count.st_mtime < mark.st_mtime) return TRIES;
+    if (readSmall(p, buf, sizeof(buf)) < 1 || buf[0] < '1' || buf[0] > '9') return TRIES;
+    return buf[0] - '0';
+}
 static int valid(char slot)
 {
     char p[128];
     slotPath(p, slot, MAIN);
     if (!exists(p)) return 0;
-    slotPath(p, slot, MARK);
-    return !exists(p);
+    return starts(slot) < TRIES;
 }
 
 static void info(char running, char sel)
@@ -117,7 +137,7 @@ static void info(char running, char sel)
 
 static void *create(void *dispatcher, const char *name, const void *parameters, const void *configuration)
 {
-    char path[128], sel, run;
+    char path[128], sel, run, count[3];
     void *library;
     if (exists("/fs/usb0/" STICK) || exists("/fs/usb1/" STICK) || exists(RT "disabled")) { info(0, 0); return 0; }
     sel = selected();
@@ -128,8 +148,11 @@ static void *create(void *dispatcher, const char *name, const void *parameters, 
     path[length(path) - 1] = 0;                                            /* the folder, without its slash */
     pathmgr_unlink(LINK);
     if (pathmgr_symlink(path, LINK) != 0) return 0;
+    count[0] = (char)('1' + starts(run)); count[1] = '\n'; count[2] = 0;     /* read before the mark is written again */
     slotPath(path, run, MARK);
-    touch(path);                                                           /* removed by the real plugin after 2 min */
+    writeFile(path, "");                                                   /* removed by the real plugin after 2 min */
+    slotPath(path, run, COUNT);
+    writeFile(path, count);                                                /* after the mark: never older than it */
     slotPath(path, run, MAIN);
     library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) return 0;                                                /* the mark stays: the other slot next time */
