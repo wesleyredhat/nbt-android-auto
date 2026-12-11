@@ -204,6 +204,7 @@ const char* const kSlotMain="libNbtAndroidAutoMain.so";
 const char* const kSlotMark="unproven";
 const char* const kSlotCount="unproven-starts";   // wes7: aa_loader.c's counter of the starts that did not run 2 minutes
 const int kSlotTries=3;                           // wes7: as aa_loader.c's TRIES
+const char* const kSlotProven="proven";
 char g_slot=0;
 char g_slotDir[128];
 void slotFind() {
@@ -488,29 +489,74 @@ void* autostartThread(void*) { launchService(); return 0; }
 // The slot's "unproven" mark (aa_loader.c, user 2026-12-06): this start ran 2 minutes, so the slot is good; a start that
 // does not get so far (iDrive or the head unit went down) leaves it, and the loader counts it (wes7: the slot is given
 // up after 3 such starts in a row, then the loader starts the other slot).
+// Once per version (user 2026-12-11): the file "proven" goes into the slot with it, and the loader no longer sets the
+// mark, so a later start cut short (woken by a door, asleep again within 2 minutes: car 2026-12-10) does not take the
+// slot away; the installer removes "proven" with a new version. A slot proven before: nothing to do here.
 // A mark newer than this start is the installer's, writing into this very slot (--slot): it stays, the installer
-// removes it when the slot is complete.
-// wes7 (a customer's car 2026-12-10: the NBT went to sleep soon after a wake-up and the entry was gone): a clean shutdown
-// of iDrive (destroy(), which a crash never reaches) proves the slot as well.
+// removes it when the slot is complete, and the slot is not proven.
+// The stability notice (user 2026-12-11): during those 2 minutes nbt_decoder shows "Checking new version for stability
+// (m:ss)..." in red over iDrive and over the phone's picture, then "Successfully validated..." in green for 10 s
+// (src/android_auto/decoder/nbt_decoder.c, "the stability notice"). kNoticeFile tells it which and until when, in
+// CLOCK_MONOTONIC seconds (the same clock in every process): "checking <end>" or "validated <end>". No file: nothing
+// to show. In RAM, so a reboot ends it.
+const char* const kNoticeFile="/fs/ram3/nbt-aa-notice";
 time_t g_startTime=0;
 volatile sig_atomic_t g_stopping=0;
+void noticeSet(const char* what,long end) {
+    if(!what){unlink(kNoticeFile);return;}
+    char text[48],tmp[64];
+    const int n=snprintf(text,sizeof(text),"%s %ld\n",what,end);
+    snprintf(tmp,sizeof(tmp),"%s.tmp",kNoticeFile);
+    const int fd=open(tmp,O_WRONLY|O_CREAT|O_TRUNC,0644);
+    if(fd<0)return;
+    const bool ok=n>0&&write(fd,text,(size_t)n)==n;
+    close(fd);
+    if(ok)rename(tmp,kNoticeFile); else unlink(tmp);
+}
+// until the monotonic second end (looked at every 250 ms); false when destroy() came first
+bool provenWait(long end) {
+    while(mono_s()<end){
+        if(g_stopping)return false;
+        usleep(250000);
+    }
+    return !g_stopping;
+}
+// started by create() only for a slot not proven yet (g_slotProven): a proven one runs nothing of this
+bool g_slotProven=false;
+// wes7 (a customer's car 2026-12-10: the NBT went to sleep soon after a wake-up and the entry was gone): a clean shutdown
+// of iDrive (destroy(), which a crash never reaches) clears the mark and the counter of a slot not proven yet, so the
+// loader's 3 tries start again; it does not make the slot "proven" (only 2 minutes of running do). A mark newer than
+// this start is the installer's: it stays.
 void slotProven(const char* why) {
-    if(!g_slot)return;
+    if(!g_slot||g_slotProven)return;
     char mark[160];slotPath(kSlotMark,mark,sizeof(mark));
     struct stat st;
     if(stat(mark,&st)!=0)return;
-    if(st.st_mtime>g_startTime+5){plog("slot proven, but its mark is newer (an install): kept",0);return;}
+    if(st.st_mtime>g_startTime+5){plog("clean shutdown, but the slot's mark is newer (an install): kept",0);return;}
     char count[160];slotPath(kSlotCount,count,sizeof(count));
     unlink(count);
     plog(why,unlink(mark)==0?1:0);
 }
 void* provenThread(void*) {
-    for(int i=0;i<120;++i){
-        if(g_stopping)return 0;
-        sleep(1);
+    const long end=mono_s()+120;
+    noticeSet("checking",end);
+    plog("slot not proven yet: checking for 2 minutes, the notice on screen",0);
+    if(!provenWait(end)){noticeSet(0,0);return 0;}
+    char mark[160];slotPath(kSlotMark,mark,sizeof(mark));
+    struct stat st;
+    if(stat(mark,&st)==0&&st.st_mtime>g_startTime+5){
+        plog("slot ran 2 minutes, its mark is newer (an install): kept",0);
+        noticeSet(0,0);
+        return 0;
     }
-    if(g_stopping)return 0;
-    slotProven("slot ran 2 minutes, its mark removed");
+    const int removed=unlink(mark)==0?1:0;
+    char count[160];slotPath(kSlotCount,count,sizeof(count));unlink(count);   // wes7's counter goes with the mark
+    char proven[160];slotPath(kSlotProven,proven,sizeof(proven));touch(proven);
+    plog("slot ran 2 minutes: proven, its mark removed",removed);
+    const long shown=mono_s()+10;
+    noticeSet("validated",shown);
+    provenWait(shown);
+    noticeSet(0,0);
     return 0;
 }
 long now_s() { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (long)t.tv_sec; }
@@ -2980,6 +3026,20 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     g_startTime=time(0);
     unlink(kHmiDown);
     slotFind();
+    bool serviceStarted=false;
+    g_slotProven=g_slot&&slotHas(g_slot,kSlotProven);   // looked at once; a proven slot: no check, no notice
+    // First boot of an unproven version: hold plugin load for 20 s (keeping BMW's splash screen up) while boot.sh
+    // and native_service start in the background, so MARKER HMIReady has already fired when iDrive appears and the
+    // stability notice comes up right away instead of ~25 s later. Proven versions never wait here.
+    if(g_slot&&!g_slotProven){
+        noticeSet("checking",mono_s()+140);
+        pthread_attr_t at; pthread_t th;
+        pthread_attr_init(&at); pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
+        if(pthread_create(&th,&at,autostartThread,0)==0)serviceStarted=true;
+        pthread_attr_destroy(&at);
+        plog("unproven slot: holding splash 20 s for notice startup",20);
+        sleep(20);
+    }
     bmw::PluginApp* app=new bmw::PluginApp(d,bmw::BasicString<char>(name),p,c);
     entry.app=app;entry.stopping=false;entry.polling=false;entry.checker.e=&entry;entry.checker.pending=false;entry.verifier.e=&entry;entry.verifier.pending=false;
     entry.focusMask=entry.visibleMask=0;
@@ -3050,9 +3110,10 @@ bmw::IPluginApp* create(bmw::IDispatcher& d,const char* name,const bmw::Bundle& 
     {
         pthread_attr_t at; pthread_t th;
         pthread_attr_init(&at); pthread_attr_setdetachstate(&at,PTHREAD_CREATE_DETACHED);
-        pthread_create(&th,&at,autostartThread,0);
+        if(!serviceStarted)pthread_create(&th,&at,autostartThread,0);
         plog("loaded from slot",g_slot);
-        if(g_slot)pthread_create(&th,&at,provenThread,0);
+        if(g_slot&&!g_slotProven)pthread_create(&th,&at,provenThread,0);
+        else if(g_slot)plog("slot proven before, no mark",0);
         pthread_attr_destroy(&at);
     }
     return reinterpret_cast<bmw::IPluginApp*>(app);

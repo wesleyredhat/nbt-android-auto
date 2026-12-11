@@ -8,7 +8,7 @@ works too: Android Auto through a wired-to-wireless adapter, CarPlay through a s
 **Not** for NBT Evo, CIC or later iDrive generations.
 
 > **Status:** works daily in the developer's car (BMW F30 with NBT). Other cars, NBT software levels and phones have
-> had little or no testing. Read the [disclaimer](#disclaimer) first.
+> had little or no testing. Read the [disclaimer](#disclaimer-and-limitation-of-liability) first.
 
 A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-android-auto). What it changes:
 [docs/FORK-CHANGES.md](docs/FORK-CHANGES.md); per version: [CHANGELOG.md](CHANGELOG.md).
@@ -34,6 +34,63 @@ A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-androi
 | **Wireless Android Auto** | With a wired-to-wireless adapter on the USB port (tested: E-Boda AA30) ([docs/WIRELESS.md](docs/WIRELESS.md)) |
 | **Recovers by itself** | Unplug and replug, ignition off and on, service restarts: the session comes back without a reboot |
 
+## Requirements
+
+- **BMW with the original NBT.** CIC, NBT Evo and EntryNav are not supported.
+- **REMOTE_HMI and TERMINAL_UI turned on in the HU_NBT coding.** The CarPlay / Android Auto page runs as a TerminalUI
+  page inside iDrive's remote HMI, so without these two iDrive won't load it and nothing shows up. You can code them
+  with E-Sys or any other coding tool.
+- **A Windows laptop.** Other systems can use the Python version of the installer.
+- **An ENET cable** from the laptop to the OBD port, with the ignition on.
+  - The NBT is normally at `169.254.199.99`.
+  - Sometimes it isn't there, for example after the head unit restarted and the gateway didn't answer. In that case
+    the NBT picks another `169.254.x.x` address for itself.
+- **SSH root access to the NBT.** The stock unit doesn't allow it, so you need to unlock it once, for example with
+  FeatureInstaller and a feature code (FC), or through the debug serial port
+  ([docs/SSH-ACCESS-SERIAL.md](docs/SSH-ACCESS-SERIAL.md)).
+- **A good quality USB cable that carries data**, plugged into the NBT's own USB port.
+- **For wireless (optional):** a wired-to-wireless adapter for Android Auto ([docs/WIRELESS.md](docs/WIRELESS.md)), or
+  the bridge Radxa board for CarPlay ([docs/WIRELESS-BRIDGE.md](docs/WIRELESS-BRIDGE.md)).
+
+## Install
+
+> [!WARNING]
+> Experimental software that modifies the vehicle's head unit. Installation or use may cause an inoperable head unit,
+> unexpected restarts, or loss of other functionality. Read the [disclaimer](#disclaimer-and-limitation-of-liability)
+> and the [known limitations](#known-limitations) before proceeding.
+
+1. **Download the installer** from [Releases](../../releases). On Windows use the `.exe`, on other systems the
+   `-python.zip` ([how to run it](installer/README.md#without-the-app-windows-macos-linux)).
+2. **Connect the laptop** with the ENET cable and turn the ignition on.
+3. **Run the installer**, enter the NBT's IP address and the root password, and click **Install / Update**. Every file
+   shows up as `write` (copied and checked) or `same` (already on the head unit). If it ends with **Slot A is
+   complete** (or B) and **Done. Now restart iDrive …**, everything went fine.
+
+   A line starting with **Error:** means the install stopped there. Your current version keeps running, and the
+   half-copied one is never started.
+   - **Failed while copying** (`Read-back mismatch`, `Command failed`, `Timeout`): click **Install / Update** again. It
+     continues where it stopped and skips the files that are already fine.
+   - **Failed before copying** (`No connection`, `Login failed`, `Unsupported head unit`): check the cable, the
+     ignition, the IP address and the password, then try again.
+   - **Payload damaged**: the download is broken, so download the installer again.
+   - **Still not working:** click **Save diagnostic logs** and attach the zip to a
+     [bug report](../../discussions/new?category=bug-reports).
+4. **Restart the head unit** with **Reboot head unit** in the installer. You can also hold the power button for 30–60
+   seconds, but that doesn't work on every unit.
+5. **Plug in your phone.** CarPlay / Android Auto opens by itself the first time a phone connects after the car starts.
+   After that, **hold BACK** on any iDrive screen to open it again; MENU takes you back to iDrive.
+
+**Updating:** run the installer from the new release the same way. Your settings stay.
+
+**Removing:** click **Uninstall** in the installer, then restart the head unit.
+
+The installer only writes to its own two folders, checks every file it copies and never saves your password. It keeps
+two versions side by side, slot A and slot B, so a new version never overwrites the one you're running. You can switch
+between them on the About page (OPTION on the CarPlay / Android Auto page, then Settings > About); the other version
+starts after a reboot. If a new version crashes before it has run for 2 minutes, it's skipped from then on and the
+other one starts instead. If iDrive doesn't come up properly, a USB stick with a `disable_aacp.txt` file on it switches
+the whole thing off ([details](installer/README.md#slots-and-the-usb-stick)).
+
 ## Known limitations
 
 - Off-the-shelf wired-to-wireless CarPlay adapters do not work: they need a USB role switch the NBT cannot do
@@ -46,33 +103,12 @@ A fork of [JayJay3071/nbt-android-auto](https://github.com/JayJay3071/nbt-androi
 - After changing the picture mode or the decoder, the picture comes back only after a system restart (the iDrive page
   asks for it).
 
-## Requirements
-
-- BMW with the **original NBT**, coded with **REMOTE_HMI** and **TERMINALUI** active: the iDrive page is a plugin of
-  iDrive's own remote HMI, of its TerminalUI page type. Without them iDrive does not load it (nothing shows up).
-- **SSH root access** to the NBT. The stock NBT does not allow it; it has to be unlocked once, for example with
-  FeatureInstaller, or yourself through the debug serial port ([docs/SSH-ACCESS-SERIAL.md](docs/SSH-ACCESS-SERIAL.md)).
-- A laptop connected with an **ENET cable** (the NBT usually answers at `169.254.199.99`).
-- A USB cable for the phone.
-
-## Install
-
-1. Get the installer from [Releases](../../releases) (Windows .exe, macOS app or the Python version).
-2. Connect the ENET cable, ignition on, enter the IP address and root password, click **Install / Update**.
-3. Restart iDrive.
-4. Plug in the phone. CarPlay / Android Auto comes up by itself at the first connection after the car starts; later
-   **hold BACK** on any iDrive screen to bring it up (MENU goes back to iDrive).
-
-The installer writes only its own two folders, checks every file it copies, never stores the password and can remove
-everything again ([installer/README.md](installer/README.md)). It keeps two versions, slot A and slot B: a new one goes
-next to the running one, iDrive's Settings > About switches between them, and a version whose start crashes is not
-started again. A file on a USB stick can switch everything off
-([installer/README.md](installer/README.md#slots-and-the-usb-stick)).
-
 ## Reporting problems
 
 Click **Save diagnostic logs** in the installer and attach the zip to a
-[bug report](../../issues/new?template=bug_report.md), with car model, build year, NBT software level and phone model.
+[bug report](../../discussions/new?category=bug-reports) in Discussions; the form asks for the car, the NBT version and
+the phone. How a release works on your car as a whole goes to
+[Compatibility Reports](../../discussions/new?category=compatibility-reports).
 
 ## Documentation
 
@@ -109,10 +145,64 @@ notices (Mbed TLS, FFmpeg, lwIP, Monocypher): [NOTICE.md](NOTICE.md).
 
 Required Notice: Copyright (c) 2026 nanaisu - NBT-AAD (https://github.com/Sq00ky/Supra-iDrive6-Android-Auto)
 
-## Disclaimer
+## Disclaimer and limitation of liability
 
-An unofficial hobby project, not affiliated with or endorsed by BMW AG, Apple Inc., Google LLC or Harman. BMW, iDrive,
-CarPlay and Android Auto are trademarks of their respective owners.
+**Unofficial, experimental project.** This is an independent, non-commercial hobby project. It is not affiliated
+with, authorised by, sponsored by or endorsed by BMW AG, Harman, Apple Inc. or Google LLC. BMW, iDrive, CarPlay and
+Android Auto are trademarks of their respective owners. References to these names identify the systems with which the
+project is intended to interact and do not imply official approval.
 
-You modify your head unit **at your own risk**, without any warranty. Install and test while parked, and do not let
-the phone distract you while driving.
+For the purposes of this notice, "Software" includes the project's source code, binaries, installers, scripts,
+configuration files and accompanying documentation.
+
+**No warranty.** To the maximum extent permitted by applicable law, the Software is provided "AS IS" and "AS AVAILABLE",
+without warranties or conditions of any kind, whether express, implied or statutory, including merchantability, fitness
+for a particular purpose and non-infringement. No assurance is given that the Software is error-free, secure, reliable
+or compatible with any particular vehicle, head unit, firmware version, phone or other equipment, or that it will remain
+compatible after updates.
+
+**Installation and use at your own risk.** Obtaining root access and installing, updating, configuring or removing the
+Software may modify the head unit beyond its original configuration. These modifications may cause instability, crashes,
+loss of functionality, data loss, security vulnerabilities or permanent damage, including an inoperable ("bricked") head
+unit. They may also interfere with other vehicle functions, including the reversing camera, park distance control,
+displays and audible alerts.
+
+Diagnosis, recovery, reprogramming, repair or replacement may require specialist assistance and involve substantial
+costs. Modifications may also affect manufacturer warranty coverage or eligibility for manufacturer-supported service,
+subject to applicable law and the relevant warranty terms.
+
+You are responsible for deciding whether to install and use the Software and for taking appropriate precautions for your
+particular setup, including backups where available. Installation and use are at your own risk to the extent permitted
+by applicable law.
+
+**Limitation of liability.** Subject to the mandatory legal protections below and to the maximum extent permitted by
+applicable law, the authors, maintainers, contributors and copyright holders of this project and its upstream components
+shall not be liable to you for any claim, damage, loss or expense arising out of or relating to the Software, its
+installation, updating, configuration, removal, use or inability to be used, or reliance on its documentation.
+
+This limitation includes direct, indirect, incidental, special and consequential losses; damage to a vehicle, head unit,
+phone or other property; diagnosis, recovery, repair, replacement, reprogramming and towing costs; loss of use; and loss
+or corruption of data. It applies regardless of the legal basis of the claim, including contract, tort (including
+negligence) or otherwise, even if the possibility of such damage has been advised.
+
+**Safety guidance.** Perform installation, updates, configuration and initial testing only while the vehicle is safely
+parked. Camera images, displays and parking alerts may be unavailable, delayed or incorrect. Never rely solely on them:
+check your surroundings directly and use appropriate precautions when manoeuvring. Do not operate your phone or
+configure the Software while driving. If a modification affects safe vehicle operation, have the problem addressed
+before driving.
+
+**Legal compliance and third-party terms.** You are responsible for ensuring that your installation and use comply with
+applicable laws and any third-party terms that apply to you. This notice does not grant permission to use third-party
+proprietary software, services or trademarks beyond the rights otherwise available to you.
+
+**No commitment to support.** Unless required by applicable law or expressly agreed in writing, no author, maintainer or
+contributor undertakes to provide support, maintenance, security fixes, bug fixes, updates or continued compatibility.
+
+**Mandatory legal protections.** Nothing in this notice excludes or limits liability for fraud or intentional
+misconduct, or any other liability that cannot lawfully be excluded or limited. This includes liability for gross
+negligence or death or personal injury where applicable law prohibits its exclusion or limitation. Nothing in this
+notice waives any non-waivable statutory rights.
+
+**Applicable licences.** The Software and its components remain subject to their respective licences and third-party
+notices. This notice supplements those licences; it does not replace them or impose additional restrictions on the
+rights they grant. If there is a conflict, the applicable licence governs the relevant component.

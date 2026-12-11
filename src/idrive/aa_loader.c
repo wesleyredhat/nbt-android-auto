@@ -11,13 +11,16 @@
  *      starts counted. The mark is set here before the real plugin is loaded, with its counter (unproven-starts, the
  *      starts that did not run 2 minutes), and removed by the plugin after 2 minutes of running, by a clean shutdown of
  *      iDrive (the plugin's destroy(), which a crash never reaches) and by nbt_reset before a reboot of ours.
- *      wescoding wes7 (a customer's car 2026-12-10, "adormece o nbt, some o CarPlay"): a single short start was enough
- *      to drop the slot, and the head unit boots afresh at every wake-up, so a car woken and put back to sleep within
- *      2 minutes lost its "CarPlay / Android Auto" entry for good. Now a slot is given up after TRIES starts in a row
- *      that did not get so far: a crash loop (about 40 s a boot) still stops after 3 boots. The installer sets the mark
- *      (touch, no counter) while it writes a slot: a mark newer than its counter, or without one, is the installer's
- *      (or an older loader's), and such a slot is never started. A fallback does not change the slot file: About shows
- *      it, and choosing a slot (About, the installer) clears its mark;
+ *      Only until the slot has run 2 minutes once (valinet f30401f, 2026-12-11): then the real plugin leaves the file
+ *      "proven" in the slot, and neither mark nor counter is set here any more, so a later start cut short (the head
+ *      unit woken by a door and asleep again within 2 minutes) is never taken for a crash. The installer removes
+ *      "proven" with a new version: it proves itself again.
+ *      wescoding wes7/wes8 (a customer's car 2026-12-10, "adormece o nbt, some o CarPlay"): until then, a slot is given
+ *      up only after TRIES starts in a row that did not get to 2 minutes (a crash loop, about 40 s a boot, still stops
+ *      after 3 boots), so a new version whose first start is cut short is not lost either. The installer sets the
+ *      mark (touch, no counter) while it writes a slot: a mark newer than its counter, or without one, is the
+ *      installer's (or an older loader's), and such a slot is never started. A fallback does not change the slot
+ *      file: About shows it, and choosing a slot (About, the installer) clears its mark;
  *   3. links /fs/ram3/nbt-aa-slot to the slot (a process manager link, in RAM, as boot.sh's link for natp), which the
  *      manifest's XML, texts and images paths go through: BMW's PluginApp reads them in the real plugin's create();
  *   4. writes /fs/ram3/nbt-aa-slot-info (running=, selected=) for the installer and nbt_reset;
@@ -49,6 +52,7 @@
 #define MARK "unproven"
 #define COUNT "unproven-starts"                                     /* wes7: the loader's counter beside its mark */
 #define TRIES 3                                                      /* wes7: starts without 2 minutes before a slot is dropped */
+#define PROVEN "proven"                                              /* valinet f30401f: ran 2 minutes once - no mark */
 #define STICK "disable_aacp.txt"
 
 /* as aa_entry_plugin.cpp's PluginAppInfo (20 bytes): the symbol iDrive looks up */
@@ -148,11 +152,14 @@ static void *create(void *dispatcher, const char *name, const void *parameters, 
     path[length(path) - 1] = 0;                                            /* the folder, without its slash */
     pathmgr_unlink(LINK);
     if (pathmgr_symlink(path, LINK) != 0) return 0;
-    count[0] = (char)('1' + starts(run)); count[1] = '\n'; count[2] = 0;     /* read before the mark is written again */
-    slotPath(path, run, MARK);
-    writeFile(path, "");                                                   /* removed by the real plugin after 2 min */
-    slotPath(path, run, COUNT);
-    writeFile(path, count);                                                /* after the mark: never older than it */
+    slotPath(path, run, PROVEN);
+    if (!exists(path)) {                                                   /* not proven yet: mark + counter (wes7) */
+        count[0] = (char)('1' + starts(run)); count[1] = '\n'; count[2] = 0; /* read before the mark is written again */
+        slotPath(path, run, MARK);
+        writeFile(path, "");                                               /* removed by the real plugin after 2 min */
+        slotPath(path, run, COUNT);
+        writeFile(path, count);                                            /* after the mark: never older than it */
+    }
     slotPath(path, run, MAIN);
     library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) return 0;                                                /* the mark stays: the other slot next time */
